@@ -152,49 +152,57 @@ inline float cloudN(float X, float Y, float drift) {
          .2f * vnoise((X + drift * 2) / 21, Y / 10);
 }
 
-// ---------- lightning: one fixed zigzag with a fork, right of the clock ----------
+// ---------- lightning: a zigzag with a fork, beside the clock ----------
 struct Pt {
   float x, y;
 };
-Pt boltMain[11], boltFork[5];
-float boltBox[4];  // x0, y0, x1, y1
+// One bolt from (sx, 120) down; seed picks its zigzag, dir which way the fork goes. Painted
+// storms use seed 7 at x 432; live lightning picks a new one per strike.
+struct Bolt {
+  Pt main[11], fork[5];
+  float box[4];  // x0, y0, x1, y1
+  void make(uint32_t seed, float sx, float dir) {
+    uint32_t s = seed;
+    auto rnd = [&s]() {
+      s = s * 1103515245u + 12345u;
+      return (s >> 24) / 255.0f;
+    };
+    main[0] = {sx, 120};
+    for (int i = 0; i < 10; i++) {
+      float r1 = rnd(), r2 = rnd();
+      main[i + 1] = {main[i].x + (i % 2 ? 1 : -1) * (6 + 10 * r1) - dir, main[i].y + 16 + 10 * r2};
+    }
+    fork[0] = main[3];
+    for (int i = 0; i < 4; i++) {
+      float r1 = rnd(), r2 = rnd();
+      fork[i + 1] = {fork[i].x - dir * (6 + 6 * r1), fork[i].y + 12 + 8 * r2};
+    }
+    float x0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (const Pt &p : main) { x0 = fminf(x0, p.x); x1 = fmaxf(x1, p.x); y1 = fmaxf(y1, p.y); }
+    for (const Pt &p : fork) { x0 = fminf(x0, p.x); x1 = fmaxf(x1, p.x); y1 = fmaxf(y1, p.y); }
+    box[0] = x0 - 22; box[1] = 100; box[2] = x1 + 22; box[3] = y1 + 20;
+  }
+  float dist(float X, float Y) const {
+    float best = 1e9f;
+    auto seg = [&](const Pt *pts, int n) {
+      for (int i = 0; i < n - 1; i++) {
+        float dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
+        float t = clamp01(((X - pts[i].x) * dx + (Y - pts[i].y) * dy) / (dx * dx + dy * dy));
+        float ex = X - pts[i].x - dx * t, ey = Y - pts[i].y - dy * t;
+        best = fminf(best, ex * ex + ey * ey);
+      }
+    };
+    seg(main, 11);
+    seg(fork, 5);
+    return sqrtf(best);
+  }
+};
+Bolt painted;  // the painter's (core 0)
 bool boltMade = false;
 void makeBolt() {
   if (boltMade) return;
   boltMade = true;
-  uint32_t s = 7;
-  auto rnd = [&s]() {
-    s = s * 1103515245u + 12345u;
-    return (s >> 24) / 255.0f;
-  };
-  boltMain[0] = {432, 120};
-  for (int i = 0; i < 10; i++) {
-    float r1 = rnd(), r2 = rnd();
-    boltMain[i + 1] = {boltMain[i].x + (i % 2 ? 1 : -1) * (6 + 10 * r1) - 1, boltMain[i].y + 16 + 10 * r2};
-  }
-  boltFork[0] = boltMain[3];
-  for (int i = 0; i < 4; i++) {
-    float r1 = rnd(), r2 = rnd();
-    boltFork[i + 1] = {boltFork[i].x - 6 - 6 * r1, boltFork[i].y + 12 + 8 * r2};
-  }
-  float x0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-  for (const Pt &p : boltMain) { x0 = fminf(x0, p.x); x1 = fmaxf(x1, p.x); y1 = fmaxf(y1, p.y); }
-  for (const Pt &p : boltFork) { x0 = fminf(x0, p.x); x1 = fmaxf(x1, p.x); y1 = fmaxf(y1, p.y); }
-  boltBox[0] = x0 - 22; boltBox[1] = 100; boltBox[2] = x1 + 22; boltBox[3] = y1 + 20;
-}
-float boltDist(float X, float Y) {
-  float best = 1e9f;
-  auto seg = [&](const Pt *pts, int n) {
-    for (int i = 0; i < n - 1; i++) {
-      float dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
-      float t = clamp01(((X - pts[i].x) * dx + (Y - pts[i].y) * dy) / (dx * dx + dy * dy));
-      float ex = X - pts[i].x - dx * t, ey = Y - pts[i].y - dy * t;
-      best = fminf(best, ex * ex + ey * ey);
-    }
-  };
-  seg(boltMain, 11);
-  seg(boltFork, 5);
-  return sqrtf(best);
+  painted.make(7, 432, 1);
 }
 
 // Row buffers (PSRAM, with the noise table): cloud noise sampled every 2 px on two rows, and
@@ -214,6 +222,151 @@ bool ensureRows() {
 }  // namespace
 
 bool coversBody(int code) { return lookFor(code).sun < 1; }
+
+void flash(uint16_t *fb, float day, float strength, uint32_t seed, int box[4]) {
+  static Bolt bolt;  // UI thread only (the painter has its own)
+  static uint32_t made = 0;
+  const bool left = seed & 1;  // left or right of the clock, never across it
+  const float sx = left ? 34 + 14 * ((seed >> 4) & 7) / 7.0f : 432 + 14 * ((seed >> 4) & 7) / 7.0f;
+  if (made != seed) {
+    bolt.make(seed, sx, left ? -1 : 1);
+    made = seed;
+  }
+  const float cx = sx + (left ? 12 : -12), cy = 150;
+  const float fr = 150 + 130 * (1 - day), amt = (.45f + .25f * (1 - day)) * strength;
+  const V flashCol = mx({.6f, .55f, .95f}, {.75f, .78f, .95f}, day);
+  const int x0 = max(0, (int)(cx - fr)), x1 = min(479, (int)(cx + fr));
+  const int y0 = max(0, (int)(cy - fr)), y1 = min(479, (int)(cy + fr));
+  box[0] = x0, box[1] = y0, box[2] = x1, box[3] = y1;
+  for (int y = y0; y <= y1; y++) {
+    const float Y = y + .5f, dy = Y - cy;
+    for (int x = x0; x <= x1; x++) {
+      const int gx = x - 240, gy = y - 240;
+      if (gx * gx + gy * gy > 240 * 240) continue;
+      const float X = x + .5f, fl2 = (X - cx) * (X - cx) + dy * dy;
+      const bool inBolt = X > bolt.box[0] && X < bolt.box[2] && Y > bolt.box[1] && Y < bolt.box[3];
+      if (fl2 >= fr * fr && !inBolt) continue;
+      uint16_t &p = fb[y * 480 + x];
+      V c{(p >> 11) / 31.0f, ((p >> 5) & 63) / 63.0f, (p & 31) / 31.0f};
+      if (fl2 < fr * fr) {
+        const float t = 1 - sqrtf(fl2) / fr;
+        c = mx(c, flashCol, t * sqrtf(t) * amt);
+      }
+      if (inBolt) {
+        const float d = bolt.dist(X, Y);
+        if (d < 14) c = mx(c, {.78f, .82f, 1}, (1 - d / 14) * (1 - d / 14) * .6f * strength);
+        if (d < 2.2f) c = mx(c, WHITE, clamp01(2.2f - d) * strength);
+      }
+      // Rounded, not dithered: where the light fades to nothing the pixel comes out unchanged
+      // (dithering it again would draw the circle's edge).
+      p = (uint16_t)((int)lroundf(clamp01(c.r) * 31) << 11 | (int)lroundf(clamp01(c.g) * 63) << 5 | (int)lroundf(clamp01(c.b) * 31));
+    }
+  }
+}
+
+Rain rainFor(const Frame &f) {
+  Rain r;
+  const Look &S = lookFor(f.code);
+  const float day = sstep(f.rise - 0.8f, f.rise + 1.2f, f.hour) * (1 - sstep(f.set - 0.6f, f.set + 1.0f, f.hour));
+  auto pack = [](const V &c) {
+    auto b = [](float v) { return (uint32_t)lroundf(clamp01(v) * 255); };
+    return b(c.r) << 16 | b(c.g) << 8 | b(c.b);
+  };
+  if (S.p == SNOW || S.p == GRAINS) {
+    r.on = r.snow = true;
+    r.rgb = pack(mx({.78f, .82f, .9f}, WHITE, day));
+    r.day = day;
+    r.density = S.amt;
+    if (S.p == GRAINS) {
+      r.farN = (int)lroundf(420 * S.amt);
+      r.farR = 1.1f;
+      r.farA = 1;
+    } else {
+      r.nearN = (int)lroundf(40 + 70 * S.amt);
+      r.farN = (int)lroundf(90 + 150 * S.amt);
+      r.nearR = 2.4f;
+      r.farR = 1.3f;
+      r.nearA = .95f;
+      r.farA = .7f;
+    }
+    return r;
+  }
+  if (S.p != DRIZZLE && S.p != RAIN && S.p != HAIL) return r;
+  const bool drz = S.p == DRIZZLE;
+  const V pCol = S.ice > 0 ? mx({.55f, .68f, .78f}, {.82f, .95f, 1}, day) : mx({.45f, .52f, .65f}, {.80f, .86f, .94f}, day);
+  const V c = mx(pCol, WHITE, .35f);
+  auto b = [](float v) { return (uint32_t)lroundf(clamp01(v) * 255); };
+  r.on = true;
+  r.drizzle = drz;
+  r.rgb = b(c.r) << 16 | b(c.g) << 8 | b(c.b);
+  r.alpha = drz ? .6f + .25f * S.amt : .6f + .3f * S.amt;
+  if (S.bolt) r.alpha *= day + (1 - day) * .4f;  // at night a storm's rain shows mostly in the flash
+  r.slant = drz ? .12f : .16f + .14f * S.amt;
+  r.len = drz ? 10 : 16 + 22 * S.amt;
+  r.density = S.amt;
+  r.day = day;
+  r.drips = (int)lroundf(drz ? 6 : 7 + 9 * S.amt);
+  r.dripR0 = drz ? 3.4f : 5.5f;
+  r.dripR1 = drz ? 4.6f : 9;
+  r.dripLen = drz ? 40 : 70 + 170 * S.amt;
+  r.storm = S.bolt;
+  r.streakScale = drz ? 2.4f : 1;  // drizzle: many short, light streaks
+  if (S.p == HAIL) {
+    r.nearN = 45;  // pellets, falling fast
+    r.nearR = 2.2f;
+    r.nearA = .9f;
+    r.hail = true;
+  }
+  return r;
+}
+
+void stars(const Frame &f, Star out[STARS]) {
+  const Look &S = lookFor(f.code);
+  const float day = sstep(f.rise - 0.8f, f.rise + 1.2f, f.hour) * (1 - sstep(f.set - 0.6f, f.set + 1.0f, f.hour));
+  const float dark = 1 - sstep(.03f, .4f, day);  // they come out as the sky darkens
+  const bool clouds = S.cover > 0 && noise;       // the painter has made the noise table by now
+  const bool full = S.cover >= .85f;
+  const float th = .72f - S.cover * .42f, soft = .1f;
+  const float moonWash = 1 - .35f * moon::lit(f.moonAge);  // a full moon hides the faint ones
+  // Home's text and icons (480 px): nav icons, clock, date and weather line, glance stats.
+  static const int16_t KEEP_OUT[][4] = {{205, 38, 365, 88}, {70, 108, 410, 234}, {108, 238, 372, 306}, {140, 312, 340, 394}};
+  uint32_t s = 0x5EED1234u;
+  auto rnd = [&s]() {
+    s = s * 1103515245u + 12345u;
+    return (s >> 8 & 0xFFFF) / 65536.0f;
+  };
+  for (int i = 0; i < STARS; i++) {
+    Star &st = out[i];
+    // More toward the top of the sky: y from a skewed draw.
+    const float u = rnd(), v = rnd();
+    st.x = (int16_t)(12 + u * 456);
+    st.y = (int16_t)(10 + v * v * 440);
+    const float b = rnd();
+    st.base = .5f + .5f * b * b;
+    st.big = b > .8f;
+    const float t = rnd();
+    st.tint = t < .62f ? 0 : t < .85f ? 1 : 2;
+    float vis = S.p == NONE ? dark * moonWash * (1 - S.fog) : 0;
+    const float dx = st.x - 240.0f, dy = st.y - 240.0f;
+    if (dx * dx + dy * dy > 228.0f * 228.0f) vis = 0;  // off the glass's edge
+    for (const auto &k : KEEP_OUT)
+      if (st.x >= k[0] && st.x <= k[2] && st.y >= k[1] && st.y <= k[3]) vis = 0;
+    if (vis > 0 && f.night) {  // the moon and its halo
+      const float md = hyp(st.x - f.bx, st.y - f.by);
+      vis *= sstep(f.moonR * 2.2f, f.moonR * 4.5f, md);
+    }
+    if (vis > 0) vis *= 1 - .6f * sstep(330, 460, st.y);  // fainter toward the horizon
+    if (vis > 0 && S.cover > 0) {
+      if (full || !clouds) {
+        vis = 0;
+      } else {
+        const float nz = cloudN(st.x, st.y, (float)f.drift) + (.5f - st.y / 480.0f) * .12f;
+        vis *= 1 - sstep(th - soft - .04f, th + soft, nz);
+      }
+    }
+    st.vis = vis;
+  }
+}
 
 bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::function<bool()> &stop) {
   const Look &S = lookFor(f.code);
@@ -425,6 +578,8 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
       if (storm) {
         // Day: lighter low in the sky where the storm's edge lets light in (amber at sunset).
         if (edgeBand > 0) c = mx(c, edgeCol, edgeBand);
+      }
+      if (storm && !f.liveRain) {  // live: the lightning comes and goes (flash())
         // The flash lights the clouds around the bolt; much farther, and violet, at night.
         const float fr = 150 + 130 * (1 - day), fl2 = (X - 420) * (X - 420) + (Y - 150) * (Y - 150);
         if (fl2 < fr * fr) {
@@ -432,8 +587,8 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
           flash = t * sqrtf(t);  // ^1.5
           c = mx(c, flashCol, flash * (.45f + .25f * (1 - day)));
         }
-        if (X > boltBox[0] && X < boltBox[2] && Y > boltBox[1] && Y < boltBox[3]) {
-          const float d = boltDist(X, Y);
+        if (X > painted.box[0] && X < painted.box[2] && Y > painted.box[1] && Y < painted.box[3]) {
+          const float d = painted.dist(X, Y);
           if (d < 14) c = mx(c, {.78f, .82f, 1}, (1 - d / 14) * (1 - d / 14) * .6f);
           if (d < 2.2f) c = mx(c, WHITE, clamp01(2.2f - d));
         }
@@ -451,6 +606,7 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
         if (wet) {
           // Bold slanted streaks: each column's streak is bright at its bottom end.
           const float u = X + Y * slant;
+          if (!f.liveRain) {
           const int col = ifloor(u / sp);
           if (col != st.col) {
             st.col = col;
@@ -467,7 +623,8 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
               a = sqrtf(p) * sqrtf(sqrtf(p)) * clamp01(hw - w) * head * streakA;
             }
           }
-          if (S.p == HAIL) {
+          }
+          if (S.p == HAIL && !f.liveRain) {
             const float cs = 22, yy = Y + drift * 2;
             const int gx = ifloor(X / cs);
             if (gx != hail.gx) {
@@ -483,7 +640,7 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
           }
         } else {
           // Snow: two layers of hashed flakes, near (big, sparse) and far (small, dense).
-          for (int li = 0; li < nSnow; li++) {
+          for (int li = 0; li < nSnow && !f.liveRain; li++) {
             const Layer &L = snow[li];
             Cell &C = snowC[li];
             const int gx = ifloor(X / L.cs), gy = snowGy[li];
@@ -534,7 +691,7 @@ bool paint(uint16_t *buf, int n, const Frame &f, bool drawBody, const std::funct
       if (wet) {
         const float calmG = 1 - .45f * (1 - outside);
         bool hit = false;
-        for (int layer = 1; layer <= 2 && !hit; layer++) {
+        for (int layer = 1; layer <= 2 && !hit && !f.liveRain; layer++) {
           const float cw = 44, off = layer == 1 ? 0 : 22;
           const int col = ifloor((X + off) / cw);
           Runner &R = run[layer - 1];

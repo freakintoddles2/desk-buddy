@@ -123,6 +123,8 @@ void poll() {
         board::injectButton(board::Button::LongPress);
       } else if (lineLen == 1 && line[0] == 'G') {
         board::injectButton(board::Button::HoldHome);  // the 3 s hold
+      } else if (line[0] == 'R' && lineLen > 1) {
+        homeTestRain(atoi(line + 1));  // R<n>: live weather with n rain streaks; R0: painted
       } else if (line[0] == 'X' && lineLen > 1) {
         homeTestSkyCode(line[1] == '-' ? -1 : atoi(line + 1));  // X<code>: Living sky's weather; X-: the real one
       } else if (line[0] == 'W') {

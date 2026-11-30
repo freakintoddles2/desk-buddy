@@ -48,6 +48,7 @@ bool readTouch(int16_t &x, int16_t &y);
 void touchStart(int16_t &x, int16_t &y);
 // Wait until every flush LVGL handed over has been copied.
 void waitFlushIdle();
+bool flushing();  // LVGL is still copying a frame into the framebuffer
 
 // Dump the panel's framebuffer over USB serial (for tools/screenshot.py):
 // "SNAP <w> <h>\n", then w*h RGB565 little-endian pixels, then "\nEND\n".

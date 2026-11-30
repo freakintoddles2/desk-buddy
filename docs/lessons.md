@@ -20,6 +20,7 @@ Symptom, cause, fix. Read this before chasing a crash, a stutter or a glitch: it
 - **Focus swipe-in stutter:** the edge dial was drawn with LVGL arcs in every 48-row strip. Fix: draw the dial once into a canvas, redraw only the slice that changed.
 - **First visit to Breathe stalled 0.5-2 s:** the orb was rendered on demand. Fix: pre-render at boot on core 0.
 - **Home's background took ~2 s after picking a face:** float math per pixel. Fix: 8.8 fixed-point colors, a glow lookup table on squared distance, integer dithering, floats only where needed (3-4x faster).
+- **Animated rain through LVGL ran at 14-22 fps** (28-70 streaks as small dirty areas: each one re-composes the background and labels under it, and past 32 areas a frame LVGL redraws the whole screen). Fix: draw straight into the framebuffer with saved pixels underneath (`skylive.cpp`), ~9 ms for 70 streaks and 12 drips.
 - **Settings re-styled every row once a second while idle.** Fix: `ListWheel::setItems` skips identical items.
 
 ## Visual glitches
@@ -31,6 +32,9 @@ Symptom, cause, fix. Read this before chasing a crash, a stutter or a glitch: it
 - **LVGL radial gradient with % coordinates rendered garbage.** Use pixel coordinates.
 - **Brightness "flashed in twice" when opened from the tray:** a screen built under the tray wasn't laid out yet; LVGL laid it out on the tray's first partial refresh while invalidation was on, redrawing every object over the tray. Fix: `settleLayout()` right after building.
 - **A preview silently went missing:** the Focus dial's 460 KB cache left too little PSRAM. Fix: the customize sheet releases that cache when it opens.
+- **Live rain piled up into a smear:** saved pixel positions were packed as `index << 16` in 32 bits, which overflows past row 136. Fix: 64-bit entries.
+- **Drops on the glass flickered:** erased at the start of a frame and redrawn ~6 ms later, and the panel scans the framebuffer continuously. Fix: work out the new drop first, then write only the pixels that change. Fast streaks can be erased and redrawn; slow things can't.
+- **Hail left pellet crumbs:** a drop on the glass saved a pellet's pixels as what was under it and put them back after the pellet moved on. Fix: pellets come out before drops move. Any two things drawn straight into the framebuffer must come out in the reverse order they went in.
 - **The accent selection bar vanished on Living sky's blue:** color-on-sky contrast. Fix: white bar on light faces, and stat colors swapped for white or black under 3:1 (`readable()`).
 
 ## Input

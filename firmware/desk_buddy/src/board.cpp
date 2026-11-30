@@ -347,6 +347,7 @@ void framebufferDone(int y0, int y1) {
 void setTouchHook(bool (*hook)(bool down, int x, int y)) { touchHook = hook; }
 bool readTouch(int16_t &x, int16_t &y) { return readTouchRaw(x, y); }
 void touchStart(int16_t &x, int16_t &y) { x = startX; y = startY; }
+bool flushing() { return flushBusy > 0; }
 void waitFlushIdle() {
   while (flushBusy > 0) delay(1);
 }

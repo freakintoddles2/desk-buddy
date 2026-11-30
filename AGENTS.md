@@ -48,6 +48,7 @@ Rendering
 - A full-screen redraw costs ~40-55 ms; refresh is capped at ~30 fps. Redraw only what changed.
 - Anything drawn outside its parent (a selected chip's ring and glow) needs the parent to make room (`ui::roomForGlow`), or LVGL's strip renderer clips it.
 - Full-screen pixel work (Home's background, Weather's glow) goes through `BgCanvas` (`painter.h`), painted on core 0, never on the UI thread.
+- Animation over a painted background (Living sky's live weather, `skylive.cpp`) draws straight into the framebuffer with the pixels underneath saved, and must take itself out before LVGL renders (its `LV_EVENT_RENDER_START` hook). Put saved pixels back in the reverse order they were taken.
 - Dithered images on the page background must use LVGL's own 565 page color, or a square edge shows.
 - `lv_display_enable_invalidation` is a counter: calls must be balanced pairs.
 

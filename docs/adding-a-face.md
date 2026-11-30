@@ -45,7 +45,7 @@ Fields (the defaults are those of Sun ring, without its ring):
 | `lightBg` | A bright background: the selection bar turns white and stat colors are swapped for white or black when they'd be under 3:1 contrast. The contrast check samples the standard `bg` gradient, so it's only accurate for faces without their own painter. |
 | `paint` | Own painter instead of the standard one (level 2). |
 | `daySprite` | `false` when the painter draws the sun itself (Home then shows no sun sprite by day). |
-| `weather` | The sky follows the weather (`skywx.cpp`, `paintWeatherSky` in `display.html`): clouds, rain, snow, fog and storms per WMO code. Set on Living sky, with `paint = paintWeatherSky`. When clouds cover the sun or moon, the painter draws it dimmed and Home hides the sprite. |
+| `weather` | The sky follows the weather (`skywx.cpp`, `paintWeatherSky` in `display.html`): clouds, rain, snow, fog and storms per WMO code. Set on Living sky, with `paint = paintWeatherSky`. When clouds cover the sun or moon, the painter draws it dimmed and Home hides the sprite. Rain, hail, snow, drips on the glass, lightning and night stars move live on top (`skylive.cpp`). |
 | `clockFont` | A generated clock font; `nullptr` keeps `font_clock_120`. Faux display: a CSS class `font-<name>`. |
 | `upper` | Date in spaced capitals. (Not the weather line: in capitals it no longer fits.) |
 

@@ -20,6 +20,7 @@
 #include <mutex>
 
 #include "app.h"
+#include "skylive.h"
 #include "clock.h"
 #include "daynum.h"
 #include "dial.h"
@@ -531,7 +532,7 @@ bool cloudsCoverBody(const Scene &s) { return FACES[s.face].weather && skywx::co
 
 // Living sky with the weather (skywx.cpp). The previews have no sprite, so the body is painted
 // in there; on Home only when clouds cover it.
-bool paintWeatherSky(uint16_t *buf, int n, const Scene &s, const std::function<bool()> &stop) {
+skywx::Frame frameFor(const Scene &s) {
   const FaceDef &F = FACES[s.face];
   skywx::Frame f;
   f.top = s.sky.topAt(s.hour);
@@ -553,6 +554,12 @@ bool paintWeatherSky(uint16_t *buf, int n, const Scene &s, const std::function<b
   f.south = s.south;
   f.code = s.wx;
   f.drift = s.drift;
+  return f;
+}
+
+bool paintWeatherSky(uint16_t *buf, int n, const Scene &s, const std::function<bool()> &stop) {
+  skywx::Frame f = frameFor(s);
+  f.liveRain = n == W && skylive::enabled();
   return skywx::paint(buf, n, f, n != W || cloudsCoverBody(s), stop);
 }
 
@@ -643,6 +650,18 @@ struct HomePanel : Panel {
   uint32_t lastStats = 0;
   int64_t wantKey = INT64_MIN;
 
+  // Living sky's live rain, drips, snow and stars (skylive.cpp) for this scene.
+  void setRain(const Scene &s) {
+    if (!FACES[s.face].weather) {
+      skylive::setStars(nullptr);
+      skylive::set(skywx::Rain{}, s.wx);
+      return;
+    }
+    const skywx::Frame f = frameFor(s);
+    skylive::setStars(&f);
+    skylive::set(skywx::rainFor(f), s.wx);
+  }
+
   HomePanel() : Panel("home", "Home", &icon_home) {}
 
   void build(lv_obj_t *root) override {
@@ -699,6 +718,8 @@ struct HomePanel : Panel {
     lv_obj_set_style_pad_top(stats, 18, 0);
     lv_obj_remove_flag(stats, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(stats, LV_OBJ_FLAG_CLICKABLE);
+
+    setRain(sceneNow(builtFace, clockx::local()));
 
     shownMinute = -1;
     statsSig = "";
@@ -834,6 +855,7 @@ struct HomePanel : Panel {
                   (int64_t)lroundf(lat * 100) * 40000 + lroundf(lon * 100) + (int64_t)f * 7919;
     Scene s = sceneNow(f, now);
     key = key * 131 + s.wx;  // a weather face repaints when the weather changes
+    key = key * 2 + skylive::enabled();  // with or without the painted rain and snow
     if (!FACES[f].body) key = -7 - f;  // doesn't change with time
     if (key == wantKey) return;
     wantKey = key;
@@ -854,6 +876,7 @@ struct HomePanel : Panel {
 
   void tick() override {
     bgc.tick();
+    skylive::step();
     if (millis() - lastStats >= 250) {
       lastStats = millis();
       updateStats();
@@ -886,6 +909,7 @@ struct HomePanel : Panel {
 
     if (F.body) {
       Scene s = sceneNow(builtFace, now);
+      setRain(s);
       // Heat paints its own sun; under clouds Living sky paints the sun or moon dimmed.
       lv_obj_set_flag(body, LV_OBJ_FLAG_HIDDEN, (!s.night && !F.daySprite) || cloudsCoverBody(s));
       const lv_image_dsc_t *spr = &sprite_sun;
@@ -900,6 +924,7 @@ struct HomePanel : Panel {
     requestBackground(now);  // one background per minute, location and face; rebuilding Home reuses it
   }
 };
+
 
 // ---------- customize sheet (home-customize-mockups.html) ----------
 // A carousel of face previews: the middle one is Home as it will look, with your elements; the
@@ -1334,4 +1359,10 @@ void homeTestSkyCode(int code) {
   skyTestCode = code;
   skyTestGen++;
   Serial.printf("[home] sky weather %d%s\n", code >= 0 ? code : skyCode(), code >= 0 ? " (test)" : "");
+}
+
+void homeTestRain(int n) {
+  skylive::setStreaks(n);
+  skyTestGen++;  // repaints Living sky with or without the painted rain and snow
+  Serial.printf("[home] live weather %s, %d streaks\n", skylive::enabled() ? "on" : "off", n);
 }

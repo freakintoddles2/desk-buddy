@@ -33,6 +33,7 @@ Send a line over USB serial (115200 baud):
 | `A` / `AA` | Fire the water reminder / make every enabled reminder due |
 | `B?` / `Bx<speed>[,HHMM]` / `BR<duty>` | Auto-brightness state / run its clock fast (`Bx0` stops) / raw backlight duty 0-4095 |
 | `X<code>` / `X-` | Living sky shows that weather (an Open-Meteo WMO code, for example `X63` rain, `X95` thunderstorm) / back to the real weather. Not saved. |
+| `R<n>` | Live weather with n rain streaks (default 70); `R0` turns it off (no stars; the painter draws the rain, snow and lightning still). Not saved. For frame timing, set `SKYLIVE_LOG` to 1 in `skylive.cpp`. |
 | `Z...` | Play a sound on the buzzer (sent by `sound-lab.html`) |
 | `SND?` | Print volume, clicks and every event's sound, then `[sound] end` |
 | `SNDP <event> <sound or ->` / `SNDC <event> <name>\|<repeat>,<gap>,<soft>:f0,f1,ms;...` | Pick a library sound for an event / save the event's own sound (the sound lab's Send) |
