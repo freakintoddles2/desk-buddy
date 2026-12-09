@@ -11,6 +11,8 @@ Symptom, cause, fix. Read this before chasing a crash, a stutter or a glitch: it
 - **Screen froze after "restoring" LVGL invalidation:** `lv_display_enable_invalidation` is a counter, not a flag. Fix: always balanced enable/disable pairs.
 - **Unchecked allocations:** every PSRAM buffer and task creation now has a fallback (no background, flat drawing, no previews, run on core 1). Keep it that way for new ones.
 
+- **Black screen after flashing a new board, reset loop in the ROM** (`ets_loader.c 78`, `TG0WDT_SYS_RST`). The image's header said QIO; that board's flash chip (ID `0xba`/`0x4018`) only boots in DIO. Fix: flash with `esptool write-flash --flash-mode dio`. Details in `hardware.md`, "USB and flashing".
+
 ## Stutter and lag
 
 - **Settings list scrolled at 8 fps.** In order of gain: LVGL draw buffers in internal SRAM (2 x 48 lines) instead of PSRAM; fading rows with `text_opa`/`bg_opa` instead of `opa` (which renders each row off-screen); `-O2` instead of `-Os`; starting the panel from a core-0 task (its refill interrupt moves off LVGL's core); flushing on a core-0 task. ~120 ms per frame became ~32 ms (the 30 fps cap).

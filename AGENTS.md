@@ -27,6 +27,8 @@ cd firmware/desk_buddy
 ~/.platformio/penv/bin/python tools/serial_log.py 5             # log serial for 5 min
 ```
 
+**Flashing a new board: use DIO.** Some CrowPanel batches have a flash chip that won't boot from a QIO image header (seen 2026-12: flash ID manufacturer `0xba`, device `0x4018`). `platformio.ini` and `tools/merge_bin.sh` still say `qio`, so `pio run -t upload` and the merged image are expected to black-screen those boards. Check first with `esptool --port <port> flash-id`, and when in doubt flash with `--flash-mode dio` (it works on every board seen so far). Symptoms, triage and the web installer's failures are in `docs/hardware.md` under "USB and flashing".
+
 Faux display: `python3 -m http.server 8767 --bind 127.0.0.1` in the repo root, then open `http://127.0.0.1:8767/display.html`.
 
 The platform is pinned in `platformio.ini` (a Tasmota/pioarduino build with Arduino core 3.3.8); the plain `espressif32` platform ships the older 2.x core and won't build this. Screenshots in `site/img/` come from the real device (`tools/screenshot.py`); keep personal data (Wi-Fi names, home city) out of them.
