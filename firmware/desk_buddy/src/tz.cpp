@@ -28,7 +28,8 @@ const City CITIES[] = {
   // Added 2026-11-09 (international review).
   {"Vancouver", "PST8PDT,M3.2.0,M11.1.0", "America/Vancouver", "CA", 49.28f, -123.12f},
   {"Edmonton", "MST7MDT,M3.2.0,M11.1.0", "America/Edmonton", "CA", 53.55f, -113.49f},
-  {"Winnipeg", "CST6CDT,M3.2.0,M11.1.0", "America/Winnipeg", "CA", 49.90f, -97.14f},
+  // Manitoba Time (MBT): permanent UTC-5, no DST. Edited in place so saved indexes stay valid.
+  {"Winnipeg", "MBT5", "America/Winnipeg", "CA", 49.90f, -97.14f},
   {"Regina", "CST6", "America/Regina", "CA", 50.45f, -104.61f},
   {"Halifax", "AST4ADT,M3.2.0,M11.1.0", "America/Halifax", "CA", 44.65f, -63.58f},
   {"St. John's", "NST3:30NDT,M3.2.0,M11.1.0", "America/St_Johns", "CA", 47.56f, -52.71f},
